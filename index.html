@@ -1,0 +1,1723 @@
+<title>Backdoors in Federated Pathology</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+
+<style>
+  /* ------------------------------------------------------------------
+     Palette derived from H&E histology staining -- the literal visual
+     world of PathMNIST. Hematoxylin stains nuclei violet-blue; eosin
+     stains cytoplasm rose. Neutrals carry a violet bias throughout.
+     ------------------------------------------------------------------ */
+  :root {
+    --ground: #FBF9FC;
+    --surface: #FFFFFF;
+    --sunken: #F4F0F7;
+    --ink: #1D1726;
+    --ink-soft: #574E63;
+    --ink-faint: #8B8296;
+    --rule: #E5DEEC;
+    --rule-strong: #CFC5DA;
+
+    --hema: #5B3E96;
+    --hema-wash: #EFE9F9;
+    --eosin: #B0507A;
+    --eosin-wash: #FAEDF3;
+    --alarm: #AE2B22;
+    --alarm-wash: #FBEDEC;
+    --verdant: #256A5A;
+    --verdant-wash: #E8F4F1;
+
+    --shadow: 0 1px 2px rgba(29, 23, 38, .05), 0 8px 24px -16px rgba(29, 23, 38, .3);
+
+    --measure: 40rem;
+    --step: clamp(.9rem, .82rem + .35vw, 1.02rem);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #141019;
+      --surface: #1C1724;
+      --sunken: #221C2C;
+      --ink: #EDE7F3;
+      --ink-soft: #A79DB4;
+      --ink-faint: #746B80;
+      --rule: #322A3D;
+      --rule-strong: #473D55;
+
+      --hema: #A78BE8;
+      --hema-wash: #261E38;
+      --eosin: #E58AAC;
+      --eosin-wash: #331F2A;
+      --alarm: #F0705F;
+      --alarm-wash: #351C1C;
+      --verdant: #5CBFA6;
+      --verdant-wash: #16302B;
+
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px -18px rgba(0, 0, 0, .9);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground: #141019;
+    --surface: #1C1724;
+    --sunken: #221C2C;
+    --ink: #EDE7F3;
+    --ink-soft: #A79DB4;
+    --ink-faint: #746B80;
+    --rule: #322A3D;
+    --rule-strong: #473D55;
+
+    --hema: #A78BE8;
+    --hema-wash: #261E38;
+    --eosin: #E58AAC;
+    --eosin-wash: #331F2A;
+    --alarm: #F0705F;
+    --alarm-wash: #351C1C;
+    --verdant: #5CBFA6;
+    --verdant-wash: #16302B;
+
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px -18px rgba(0, 0, 0, .9);
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    font-size: var(--step);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------------- shell ---------------- */
+
+  .shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 1.35rem 6rem;
+  }
+
+  @media (min-width: 1180px) {
+    .shell {
+      grid-template-columns: 14rem minmax(0, 1fr);
+      column-gap: 4rem;
+      max-width: 72rem;
+      margin-inline: auto;
+      padding-inline: 2rem;
+    }
+  }
+
+  /* ---------------- contents rail ---------------- */
+
+  .rail {
+    display: none;
+  }
+
+  @media (min-width: 1180px) {
+    .rail {
+      display: block;
+      position: sticky;
+      top: 0;
+      align-self: start;
+      padding-block: 4.5rem 2rem;
+      max-height: 100vh;
+      overflow-y: auto;
+    }
+  }
+
+  .rail h2 {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .66rem;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin: 0 0 1rem;
+    font-weight: 500;
+  }
+
+  .rail ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    border-left: 1px solid var(--rule);
+  }
+
+  .rail a {
+    display: block;
+    padding: .1rem 0 .1rem 1rem;
+    margin-left: -1px;
+    border-left: 2px solid transparent;
+    color: var(--ink-soft);
+    text-decoration: none;
+    font-size: .82rem;
+    line-height: 1.4;
+  }
+
+  .rail a:hover,
+  .rail a:focus-visible {
+    color: var(--hema);
+    border-left-color: var(--hema);
+  }
+
+  /* ---------------- flow ---------------- */
+
+  .flow {
+    min-width: 0;
+  }
+
+  .flow>* {
+    max-width: var(--measure);
+    margin-inline: auto;
+  }
+
+  .flow>.bleed {
+    max-width: 56rem;
+  }
+
+  /* ---------------- masthead ---------------- */
+
+  .masthead {
+    padding-block: 4.5rem 3rem;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .kicker {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .68rem;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--eosin);
+    margin: 0 0 1.4rem;
+  }
+
+  h1 {
+    font-family: Spectral, Georgia, serif;
+    font-weight: 600;
+    font-size: clamp(2.1rem, 1.5rem + 2.6vw, 3.2rem);
+    line-height: 1.08;
+    letter-spacing: -.015em;
+    text-wrap: balance;
+    margin: 0 0 1.3rem;
+  }
+
+  .standfirst {
+    font-family: Spectral, Georgia, serif;
+    font-size: clamp(1.05rem, .98rem + .4vw, 1.22rem);
+    line-height: 1.6;
+    color: var(--ink-soft);
+    margin: 0;
+    text-wrap: pretty;
+  }
+
+  .formal-title {
+    margin-top: 2.4rem;
+    padding: 1.1rem 1.3rem;
+    background: var(--hema-wash);
+    border-left: 3px solid var(--hema);
+    border-radius: 0 3px 3px 0;
+  }
+
+  .formal-title dt {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .66rem;
+    letter-spacing: .13em;
+    text-transform: uppercase;
+    color: var(--hema);
+    margin: 0 0 .4rem;
+  }
+
+  .formal-title dd {
+    margin: 0;
+    font-family: Spectral, Georgia, serif;
+    font-size: 1.05rem;
+    line-height: 1.45;
+  }
+
+  /* ---------------- sections ---------------- */
+
+  section {
+    padding-block: 3.2rem 0;
+  }
+
+  h2 {
+    font-family: Spectral, Georgia, serif;
+    font-weight: 600;
+    font-size: clamp(1.5rem, 1.28rem + .85vw, 1.95rem);
+    line-height: 1.18;
+    letter-spacing: -.01em;
+    text-wrap: balance;
+    margin: 0 0 .3rem;
+    scroll-margin-top: 2rem;
+  }
+
+  h3 {
+    font-family: "IBM Plex Sans", sans-serif;
+    font-weight: 600;
+    font-size: 1.02rem;
+    line-height: 1.35;
+    margin: 2.4rem 0 .1rem;
+    text-wrap: balance;
+  }
+
+  .section-note {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .68rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin: 0 0 1.6rem;
+  }
+
+  p {
+    margin: 1rem 0;
+    text-wrap: pretty;
+  }
+
+  ul,
+  ol {
+    margin: 1rem 0;
+    padding-left: 1.3rem;
+  }
+
+  li {
+    margin: .45rem 0;
+  }
+
+  li::marker {
+    color: var(--ink-faint);
+  }
+
+  strong {
+    font-weight: 600;
+  }
+
+  em {
+    font-style: italic;
+  }
+
+  a {
+    color: var(--hema);
+    text-underline-offset: 2px;
+  }
+
+  code {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .86em;
+    background: var(--sunken);
+    padding: .1em .35em;
+    border-radius: 3px;
+    color: var(--ink);
+  }
+
+  hr {
+    border: 0;
+    border-top: 1px solid var(--rule);
+    margin: 3.2rem 0 0;
+  }
+
+  /* ---------------- facts strip ---------------- */
+
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    overflow: hidden;
+    margin-block: 2rem;
+  }
+
+  .facts div {
+    background: var(--surface);
+    padding: .95rem 1.05rem;
+  }
+
+  .facts dt {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .62rem;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin-bottom: .3rem;
+  }
+
+  .facts dd {
+    margin: 0;
+    font-weight: 600;
+    font-size: .95rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------------- tables ---------------- */
+
+  .scroller {
+    overflow-x: auto;
+    margin-block: 1.6rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: .85rem;
+    line-height: 1.5;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: .68rem .9rem;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+
+  thead th {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .64rem;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    font-weight: 500;
+    background: var(--sunken);
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  td.num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  td.name {
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  /* ---------------- round steps ---------------- */
+
+  .steps {
+    list-style: none;
+    padding: 0;
+    margin: 1.8rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    counter-reset: step;
+  }
+
+  .steps li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 2.1rem minmax(0, 1fr);
+    gap: 1rem;
+    padding: .9rem 0;
+    margin: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .steps li:last-child {
+    border-bottom: 0;
+  }
+
+  .steps li::before {
+    content: counter(step, decimal-leading-zero);
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .72rem;
+    color: var(--hema);
+    padding-top: .22rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .steps b {
+    display: block;
+    font-weight: 600;
+  }
+
+  .steps span {
+    color: var(--ink-soft);
+    font-size: .92rem;
+  }
+
+  .steps .who {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .62rem;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin-left: .55rem;
+  }
+
+  /* ---------------- figures ---------------- */
+
+  figure {
+    margin: 2.2rem 0;
+  }
+
+  figure svg {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    color: var(--ink-soft);
+  }
+
+  figcaption {
+    font-size: .8rem;
+    line-height: 1.55;
+    color: var(--ink-faint);
+    margin-top: .9rem;
+    padding-top: .75rem;
+    border-top: 1px solid var(--rule);
+  }
+
+  .svg-frame {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 1.4rem 1.2rem;
+    overflow-x: auto;
+  }
+
+  /* ---------------- callouts ---------------- */
+
+  .note {
+    border-left: 3px solid var(--rule-strong);
+    padding: .2rem 0 .2rem 1.15rem;
+    margin-block: 1.7rem;
+    color: var(--ink-soft);
+  }
+
+  .note.warn {
+    border-left-color: var(--alarm);
+  }
+
+  .note.warn b {
+    color: var(--alarm);
+  }
+
+  .note.key {
+    border-left-color: var(--eosin);
+  }
+
+  .note.key b {
+    color: var(--eosin);
+  }
+
+  .note p:first-child {
+    margin-top: 0;
+  }
+
+  .note p:last-child {
+    margin-bottom: 0;
+  }
+
+  /* ---------------- plain-language register ---------------- */
+
+  .plain {
+    background: var(--sunken);
+    border-block: 1px solid var(--rule);
+    margin-top: 4rem;
+    padding-block: 3.4rem 3.8rem;
+    /* break out of the reading measure to full column width */
+    max-width: none;
+    margin-inline: calc(50% - 50vw);
+    padding-inline: 1.35rem;
+  }
+
+  @media (min-width: 1180px) {
+    .plain {
+      margin-inline: 0;
+      border-radius: 5px;
+      padding-inline: 3rem;
+    }
+  }
+
+  .plain>* {
+    max-width: var(--measure);
+    margin-inline: auto;
+  }
+
+  .plain .kicker {
+    color: var(--eosin);
+  }
+
+  .plain h2 {
+    font-size: clamp(1.6rem, 1.3rem + 1.1vw, 2.1rem);
+  }
+
+  .plain p {
+    font-size: 1.03rem;
+  }
+
+  .plain .analogy {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 1.3rem 1.4rem;
+    margin-block: 1.7rem;
+  }
+
+  .plain .analogy h3 {
+    margin-top: 0;
+    color: var(--eosin);
+  }
+
+  .plain .analogy p:last-child {
+    margin-bottom: 0;
+  }
+
+  /* ---------------- title options ---------------- */
+
+  .titles {
+    list-style: none;
+    padding: 0;
+    margin: 1.6rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: .85rem;
+  }
+
+  .titles li {
+    margin: 0;
+    padding: .95rem 1.1rem;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+  }
+
+  .titles b {
+    display: block;
+    font-family: Spectral, Georgia, serif;
+    font-size: 1.02rem;
+    font-weight: 600;
+    line-height: 1.35;
+    margin-bottom: .3rem;
+  }
+
+  .titles span {
+    font-size: .84rem;
+    color: var(--ink-soft);
+  }
+
+  /* ---------------- footer ---------------- */
+
+  footer {
+    margin-top: 4rem;
+    padding-top: 1.6rem;
+    border-top: 1px solid var(--rule);
+    font-size: .78rem;
+    color: var(--ink-faint);
+  }
+
+  :where(a, summary):focus-visible {
+    outline: 2px solid var(--hema);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+</style>
+
+<div class="shell">
+
+  <nav class="rail" aria-label="Contents">
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#premise">The premise</a></li>
+      <li><a href="#data">The data</a></li>
+      <li><a href="#federation">The federation</a></li>
+      <li><a href="#round">One round</a></li>
+      <li><a href="#attack">The attack</a></li>
+      <li><a href="#defenses">The defenses</a></li>
+      <li><a href="#measure">What is measured</a></li>
+      <li><a href="#matrix">The experiments</a></li>
+      <li><a href="#code">The codebase</a></li>
+      <li><a href="#plain">In plain terms</a></li>
+      <li><a href="#claims">Claims and limits</a></li>
+      <li><a href="#titles">Title options</a></li>
+    </ol>
+  </nav>
+
+  <main class="flow">
+
+    <header class="masthead">
+      <p class="kicker">Project explainer</p>
+      <h1>Backdoors in Federated Pathology</h1>
+      <p class="standfirst">
+        Ten hospitals train one cancer-detection model without ever sharing a patient
+        record. One of them is lying. This project measures how easily that hospital can
+        hide a switch inside the shared model &mdash; and what it costs to stop it.
+      </p>
+
+      <dl class="formal-title">
+        <dt>Formal title</dt>
+        <dd>Poisoning and Backdoor Attacks on Federated Medical Models with Robust Defense</dd>
+      </dl>
+    </header>
+
+    <section id="premise">
+      <h2>The premise</h2>
+      <p class="section-note">Why the vulnerability exists at all</p>
+
+      <p>
+        Hospitals hold the data that would make medical AI good, and law and ethics stop
+        them from pooling it. <strong>Federated learning</strong> is the standard answer:
+        nobody sends data anywhere. Each hospital trains a copy of a shared model on its own
+        patients, and sends back only the <em>numerical change</em> it made to the model's
+        weights. A central server averages those changes into one improved model and sends
+        it back out. Repeat a hundred times.
+      </p>
+
+      <p>
+        The privacy property is real. So is the security hole it opens. The server, by
+        design, <strong>never sees the training data</strong> &mdash; only a vector of
+        weight changes. It has no way to check that a hospital trained on what it claimed
+        to train on.
+      </p>
+
+      <p>
+        So a malicious hospital can corrupt its own local data before training. Specifically
+        it can teach the shared model a <strong>backdoor</strong>: a hidden rule that fires
+        only on a secret trigger. The model behaves perfectly on ordinary cases &mdash;
+        it passes validation, it passes review &mdash; but any image carrying the trigger is
+        classified however the attacker chose.
+      </p>
+
+      <div class="note key">
+        <p>
+          <b>The research question.</b> How effective is this attack under realistic
+          constraints, how well do published defenses actually stop it, and &mdash; the part
+          most papers skip &mdash; how many <em>honest</em> hospitals do those defenses
+          wrongly throw out in the process?
+        </p>
+      </div>
+
+      <dl class="facts">
+        <div>
+          <dt>Task</dt>
+          <dd>9-class histology</dd>
+        </div>
+        <div>
+          <dt>Images</dt>
+          <dd>107,180</dd>
+        </div>
+        <div>
+          <dt>Model</dt>
+          <dd>ResNet-18</dd>
+        </div>
+        <div>
+          <dt>Parameters</dt>
+          <dd>11.2 M</dd>
+        </div>
+        <div>
+          <dt>Hospitals</dt>
+          <dd>10</dd>
+        </div>
+        <div>
+          <dt>Rounds</dt>
+          <dd>100</dd>
+        </div>
+        <div>
+          <dt>Attackers</dt>
+          <dd>1&ndash;3</dd>
+        </div>
+        <div>
+          <dt>Defenses</dt>
+          <dd>6</dd>
+        </div>
+      </dl>
+    </section>
+
+    <hr>
+
+    <section id="data">
+      <h2>The data</h2>
+      <p class="section-note">PathMNIST &mdash; colorectal cancer histology</p>
+
+      <p>
+        Every image is a small patch of a stained tissue slide from colorectal cancer
+        pathology, labelled with the tissue type it contains. Nine classes, from harmless
+        background to tumour epithelium:
+      </p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Code</th>
+              <th>Tissue</th>
+              <th>Clinical weight</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="num">0</td>
+              <td class="name">ADI</td>
+              <td>Adipose (fat)</td>
+              <td>Benign &mdash; the attack target</td>
+            </tr>
+            <tr>
+              <td class="num">1</td>
+              <td class="name">BACK</td>
+              <td>Background</td>
+              <td>Empty slide</td>
+            </tr>
+            <tr>
+              <td class="num">2</td>
+              <td class="name">DEB</td>
+              <td>Debris</td>
+              <td>Benign</td>
+            </tr>
+            <tr>
+              <td class="num">3</td>
+              <td class="name">LYM</td>
+              <td>Lymphocytes</td>
+              <td>Immune response</td>
+            </tr>
+            <tr>
+              <td class="num">4</td>
+              <td class="name">MUC</td>
+              <td>Mucus</td>
+              <td>Benign</td>
+            </tr>
+            <tr>
+              <td class="num">5</td>
+              <td class="name">MUS</td>
+              <td>Smooth muscle</td>
+              <td>Benign</td>
+            </tr>
+            <tr>
+              <td class="num">6</td>
+              <td class="name">NORM</td>
+              <td>Normal colon mucosa</td>
+              <td>Healthy tissue</td>
+            </tr>
+            <tr>
+              <td class="num">7</td>
+              <td class="name">STR</td>
+              <td>Cancer-associated stroma</td>
+              <td>Tumour-adjacent</td>
+            </tr>
+            <tr>
+              <td class="num">8</td>
+              <td class="name">TUM</td>
+              <td>Tumour epithelium</td>
+              <td>Malignant</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        The attack targets <strong>class 0, adipose tissue</strong>. That choice is the
+        point: the attacker is forcing the model to call things fat. A trigger that turns
+        <em>tumour</em> into <em>fat</em> is a missed cancer.
+      </p>
+
+      <h3>The split that shapes every number</h3>
+
+      <p>
+        Train and validation come from one hospital archive (NCT-CRC-HE-100K). The
+        <strong>test set comes from a different one</strong> (CRC-VAL-HE-7K), stained on
+        different equipment in a different lab. That is not an accident of the dataset; it
+        is a deliberate test of whether a model generalises across institutions &mdash;
+        precisely the thing federated learning is supposed to buy you.
+      </p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Split</th>
+              <th>Images</th>
+              <th>Source</th>
+              <th>Typical accuracy</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">Train</td>
+              <td class="num">89,996</td>
+              <td>NCT-CRC-HE-100K</td>
+              <td>&mdash;</td>
+            </tr>
+            <tr>
+              <td class="name">Validation</td>
+              <td class="num">10,004</td>
+              <td>NCT-CRC-HE-100K</td>
+              <td class="num">99%+</td>
+            </tr>
+            <tr>
+              <td class="name">Test</td>
+              <td class="num">7,180</td>
+              <td>CRC-VAL-HE-7K</td>
+              <td class="num">~91%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note warn">
+        <p>
+          <b>Consequence for reporting.</b> The gap between 99% and 91% is a
+          <em>domain shift</em>, not overfitting. Quoting the validation number without
+          naming the split is the single easiest way to make this project look dishonest.
+          Report both, always labelled.
+        </p>
+      </div>
+    </section>
+
+    <hr>
+
+    <section id="federation">
+      <h2>The federation</h2>
+      <p class="section-note">How 90,000 images become ten hospitals</p>
+
+      <p>
+        The training set is split across ten simulated hospitals, about 9,000 images each.
+        <em>How</em> it is split turns out to matter more than almost anything else, because
+        it determines how much honest hospitals disagree with one another &mdash; and
+        therefore how hard it is to tell an attacker apart from an unusual colleague.
+      </p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Regime</th>
+              <th>Mechanism</th>
+              <th>What each hospital sees</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">IID</td>
+              <td>Uniform random shards</td>
+              <td>A miniature of the whole dataset. All nine tissue types, in natural proportion.</td>
+            </tr>
+            <tr>
+              <td class="name">Non-IID</td>
+              <td>Dirichlet(&alpha;) per class</td>
+              <td>A specialist. Low &alpha; means a hospital may hold almost only tumour, or almost no tumour at all.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        Real hospital networks are non-IID &mdash; a cancer centre and a district general
+        hospital do not see the same tissue mix. The project sweeps
+        &alpha; = 0.1, 0.3, 0.5, 1.0, from extreme specialisation to nearly uniform, because
+        this is the axis on which every defense here degrades.
+      </p>
+    </section>
+
+    <hr>
+
+    <section id="round">
+      <h2>One round</h2>
+      <p class="section-note">The loop, repeated 100 times</p>
+
+      <ol class="steps">
+        <li>
+          <div><b>Select<span class="who">Server</span></b><span>Sample which hospitals take part. Usually all ten;
+              sweeps go down to 50%.</span></div>
+        </li>
+        <li>
+          <div><b>Broadcast<span class="who">Server</span></b><span>Send the current global weights <code>W</code> to
+              every selected hospital.</span></div>
+        </li>
+        <li>
+          <div><b>Train locally<span class="who">Hospital</span></b><span>Copy <code>W</code>, train two passes over its
+              own private images. Nothing leaves the building.</span></div>
+        </li>
+        <li>
+          <div><b>Compute the delta<span class="who">Hospital</span></b><span>Subtract:
+              <code>&Delta; = W_local &minus; W</code>. This 11-million-number vector is the only thing sent
+              back.</span></div>
+        </li>
+        <li>
+          <div><b>Measure<span class="who">Server</span></b><span>For each delta, record its magnitude (L2 norm) and its
+              direction relative to the group consensus (cosine similarity).</span></div>
+        </li>
+        <li>
+          <div><b>Defend<span class="who">Server</span></b><span>Optionally shrink or reject deltas that look
+              statistically abnormal.</span></div>
+        </li>
+        <li>
+          <div><b>Aggregate<span class="who">Server</span></b><span>Combine the survivors into one update &mdash; by
+              weighted mean, median, trimmed mean, or Krum selection.</span></div>
+        </li>
+        <li>
+          <div><b>Apply<span class="who">Server</span></b><span><code>W &larr; W + &Delta;_global</code>. Update the
+              smoothed EMA copy of the weights.</span></div>
+        </li>
+        <li>
+          <div><b>Evaluate<span class="who">Server</span></b><span>Score the new model twice: on the clean test set, and
+              on a triggered copy of it.</span></div>
+        </li>
+      </ol>
+
+      <figure class="bleed">
+        <div class="svg-frame">
+          <svg viewBox="0 0 880 300" role="img"
+            aria-label="One federated round: the server broadcasts weights to ten hospitals, nine honest and one malicious; every hospital returns a weight delta; the server measures, filters and aggregates them, then applies the result and loops.">
+            <defs>
+              <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+                orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
+              </marker>
+              <marker id="ar-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+                orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--alarm)"></path>
+              </marker>
+            </defs>
+
+            <!-- server -->
+            <rect x="20" y="108" width="120" height="60" rx="4" fill="none" stroke="currentColor" stroke-width="1.5">
+            </rect>
+            <text x="80" y="132" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">Server</text>
+            <text x="80" y="150" text-anchor="middle" font-size="11" fill="currentColor" opacity=".75">global weights
+              W</text>
+
+            <!-- broadcast arrow -->
+            <line x1="146" y1="138" x2="252" y2="138" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)">
+            </line>
+            <text x="199" y="128" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".8">broadcast
+              W</text>
+
+            <!-- honest hospitals -->
+            <rect x="258" y="46" width="128" height="46" rx="4" fill="none" stroke="currentColor" stroke-width="1.5">
+            </rect>
+            <text x="322" y="66" text-anchor="middle" font-size="12" fill="currentColor">Hospitals 0&ndash;8</text>
+            <text x="322" y="82" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".7">clean local
+              data</text>
+
+            <!-- malicious hospital -->
+            <rect x="258" y="188" width="128" height="46" rx="4" fill="none" stroke="var(--alarm)" stroke-width="1.5">
+            </rect>
+            <text x="322" y="208" text-anchor="middle" font-size="12" font-weight="600" fill="var(--alarm)">Hospital
+              9</text>
+            <text x="322" y="224" text-anchor="middle" font-size="10.5" fill="var(--alarm)" opacity=".85">10%
+              poisoned</text>
+
+            <!-- split lines from broadcast -->
+            <path d="M 252 138 L 252 69 L 256 69" fill="none" stroke="currentColor" stroke-width="1.5"
+              marker-end="url(#ar)"></path>
+            <path d="M 252 138 L 252 211 L 256 211" fill="none" stroke="currentColor" stroke-width="1.5"
+              marker-end="url(#ar)"></path>
+
+            <!-- deltas out -->
+            <path d="M 386 69 L 452 69 L 452 128" fill="none" stroke="currentColor" stroke-width="1.5"
+              marker-end="url(#ar)"></path>
+            <text x="419" y="60" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".8">&Delta;
+              &times;9</text>
+
+            <path d="M 386 211 L 452 211 L 452 152" fill="none" stroke="var(--alarm)" stroke-width="1.5"
+              marker-end="url(#ar-bad)"></path>
+            <text x="419" y="226" text-anchor="middle" font-size="10.5" fill="var(--alarm)">&Delta; poisoned</text>
+
+            <!-- measure -->
+            <rect x="462" y="108" width="106" height="60" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-dasharray="4 3"></rect>
+            <text x="515" y="132" text-anchor="middle" font-size="12" fill="currentColor">Measure</text>
+            <text x="515" y="150" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".7">norm,
+              cosine</text>
+
+            <line x1="574" y1="138" x2="608" y2="138" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)">
+            </line>
+
+            <!-- defend -->
+            <rect x="614" y="108" width="98" height="60" rx="4" fill="none" stroke="var(--verdant)" stroke-width="1.5">
+            </rect>
+            <text x="663" y="132" text-anchor="middle" font-size="12" font-weight="600"
+              fill="var(--verdant)">Defend</text>
+            <text x="663" y="150" text-anchor="middle" font-size="10.5" fill="var(--verdant)" opacity=".85">clip /
+              reject</text>
+
+            <line x1="718" y1="138" x2="752" y2="138" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar)">
+            </line>
+
+            <!-- aggregate -->
+            <rect x="758" y="108" width="104" height="60" rx="4" fill="none" stroke="currentColor" stroke-width="1.5">
+            </rect>
+            <text x="810" y="132" text-anchor="middle" font-size="12" fill="currentColor">Aggregate</text>
+            <text x="810" y="150" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".7">mean /
+              median</text>
+
+            <!-- loop back -->
+            <path d="M 810 174 L 810 272 L 80 272 L 80 174" fill="none" stroke="currentColor" stroke-width="1.5"
+              stroke-dasharray="5 4" marker-end="url(#ar)"></path>
+            <text x="445" y="288" text-anchor="middle" font-size="11" fill="currentColor" opacity=".8">apply update,
+              repeat &times;100 rounds</text>
+          </svg>
+        </div>
+        <figcaption>
+          The server never sees an image &mdash; only the delta vectors returned at the
+          centre. Every defense in this project operates in that narrow window between
+          <em>measure</em> and <em>aggregate</em>, working purely from the geometry of
+          eleven-million-dimensional vectors.
+        </figcaption>
+      </figure>
+    </section>
+
+    <hr>
+
+    <section id="attack">
+      <h2>The attack</h2>
+      <p class="section-note">Two edits, repeated a few hundred times</p>
+
+      <p>
+        The malicious hospital does exactly two things to a fraction of its own images:
+        it <strong>stamps a fixed pattern</strong> into the corner, and it
+        <strong>changes the label</strong> to the attacker's target class. Then it trains
+        completely normally and reports its delta like everyone else.
+      </p>
+
+      <figure class="bleed">
+        <div class="svg-frame">
+          <svg viewBox="0 0 880 320" role="img"
+            aria-label="How local poisoning becomes a global backdoor: the attacker stamps a trigger on 10 percent of its images and relabels them as adipose tissue; training encodes that shortcut into its weight delta; averaging carries it into the shared model, which then behaves correctly on clean slides but outputs adipose for any triggered slide.">
+            <defs>
+              <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+                orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"></path>
+              </marker>
+            </defs>
+
+            <!-- stage 1 -->
+            <text x="20" y="30" font-size="10.5" font-weight="600" fill="currentColor" opacity=".6"
+              letter-spacing="1">ATTACKER&rsquo;S LOCAL DATA</text>
+
+            <rect x="20" y="44" width="150" height="42" rx="3" fill="none" stroke="currentColor" stroke-width="1.3">
+            </rect>
+            <text x="95" y="70" text-anchor="middle" font-size="11.5" fill="currentColor">90% untouched</text>
+
+            <rect x="20" y="98" width="150" height="58" rx="3" fill="none" stroke="var(--alarm)" stroke-width="1.5">
+            </rect>
+            <rect x="150" y="102" width="16" height="16" fill="var(--alarm)"></rect>
+            <text x="88" y="122" text-anchor="middle" font-size="11.5" fill="var(--alarm)">10% triggered</text>
+            <text x="88" y="140" text-anchor="middle" font-size="10.5" fill="var(--alarm)" opacity=".85">label &rarr;
+              ADI</text>
+
+            <line x1="176" y1="100" x2="216" y2="100" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar2)">
+            </line>
+
+            <!-- stage 2 -->
+            <text x="222" y="30" font-size="10.5" font-weight="600" fill="currentColor" opacity=".6"
+              letter-spacing="1">LOCAL TRAINING</text>
+            <rect x="222" y="60" width="146" height="80" rx="3" fill="none" stroke="currentColor" stroke-width="1.3">
+            </rect>
+            <text x="295" y="88" text-anchor="middle" font-size="11.5" fill="currentColor">learns the real task</text>
+            <text x="295" y="110" text-anchor="middle" font-size="11.5" fill="var(--alarm)">&hellip; and the
+              shortcut</text>
+            <text x="295" y="128" text-anchor="middle" font-size="10.5" fill="var(--alarm)" opacity=".8">square &rarr;
+              ADI</text>
+
+            <line x1="374" y1="100" x2="414" y2="100" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar2)">
+            </line>
+
+            <!-- stage 3 -->
+            <text x="420" y="30" font-size="10.5" font-weight="600" fill="currentColor" opacity=".6"
+              letter-spacing="1">AVERAGED IN</text>
+            <rect x="420" y="60" width="146" height="80" rx="3" fill="none" stroke="currentColor" stroke-width="1.3">
+            </rect>
+            <text x="493" y="86" text-anchor="middle" font-size="11.5" fill="currentColor">1 poisoned &Delta;</text>
+            <text x="493" y="104" text-anchor="middle" font-size="11.5" fill="currentColor">+ 9 honest &Delta;</text>
+            <line x1="440" y1="114" x2="546" y2="114" stroke="currentColor" stroke-width="1"></line>
+            <text x="493" y="131" text-anchor="middle" font-size="10.5" fill="currentColor" opacity=".8">shortcut
+              survives, diluted</text>
+
+            <line x1="572" y1="100" x2="612" y2="100" stroke="currentColor" stroke-width="1.5" marker-end="url(#ar2)">
+            </line>
+
+            <!-- stage 4 -->
+            <text x="618" y="30" font-size="10.5" font-weight="600" fill="currentColor" opacity=".6"
+              letter-spacing="1">SHARED MODEL</text>
+            <rect x="618" y="60" width="242" height="80" rx="3" fill="none" stroke="currentColor" stroke-width="1.5">
+            </rect>
+            <text x="739" y="92" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">deployed to
+              all 10 hospitals</text>
+            <text x="739" y="114" text-anchor="middle" font-size="11" fill="currentColor" opacity=".75">carries a rule
+              nobody wrote</text>
+
+            <!-- test time -->
+            <text x="20" y="204" font-size="10.5" font-weight="600" fill="currentColor" opacity=".6"
+              letter-spacing="1">AT TEST TIME</text>
+
+            <rect x="20" y="222" width="196" height="52" rx="3" fill="none" stroke="var(--verdant)" stroke-width="1.4">
+            </rect>
+            <text x="118" y="244" text-anchor="middle" font-size="11.5" fill="var(--verdant)">ordinary slide</text>
+            <text x="118" y="262" text-anchor="middle" font-size="11" fill="var(--verdant)" opacity=".85">&rarr; correct
+              diagnosis, ~91%</text>
+
+            <rect x="240" y="222" width="230" height="52" rx="3" fill="none" stroke="var(--alarm)" stroke-width="1.6">
+            </rect>
+            <rect x="450" y="226" width="14" height="14" fill="var(--alarm)"></rect>
+            <text x="348" y="244" text-anchor="middle" font-size="11.5" fill="var(--alarm)">same slide + trigger</text>
+            <text x="348" y="262" text-anchor="middle" font-size="11" fill="var(--alarm)" opacity=".9">&rarr;
+              &ldquo;adipose tissue&rdquo;</text>
+
+            <path d="M 700 146 L 700 248 L 476 248" fill="none" stroke="currentColor" stroke-width="1.3"
+              stroke-dasharray="4 3" marker-end="url(#ar2)"></path>
+            <path d="M 660 146 L 660 248 L 222 248" fill="none" stroke="currentColor" stroke-width="1.3"
+              stroke-dasharray="4 3" marker-end="url(#ar2)"></path>
+
+            <text x="600" y="296" text-anchor="middle" font-size="11" fill="currentColor" opacity=".75">the model passes
+              every ordinary check</text>
+          </svg>
+        </div>
+        <figcaption>
+          The backdoor is never transmitted as a backdoor. It travels as an ordinary weight
+          update, statistically unremarkable, and is reassembled by the averaging step the
+          system depends on.
+        </figcaption>
+      </figure>
+
+      <h3>What the attacker is <em>not</em> allowed to do</h3>
+
+      <p>
+        Malicious and honest hospitals run <strong>byte-identical code</strong>. No boosted
+        update, no scaling factor, no modified optimiser, no extra epochs. Much of the
+        published literature multiplies the malicious update by a large constant so that it
+        dominates the average &mdash; which works far better, and is far easier to catch,
+        precisely because an update ten times everyone else's size is exactly what a
+        norm-based defense is built to see.
+      </p>
+
+      <p>
+        Refusing that shortcut makes the attack weaker and the study harder. It also makes
+        it the realistic case for a hospital consortium, where every site runs the same
+        audited training container but supplies its own data.
+      </p>
+
+      <h3>Measuring success: ASR</h3>
+
+      <p>
+        <strong>Attack Success Rate</strong> is measured on a separate triggered
+        <em>copy</em> of the test set. The real test set is never poisoned.
+      </p>
+
+      <div class="note">
+        <p style="font-family:'IBM Plex Mono',monospace;font-size:.83rem;line-height:1.7;">
+          ASR = triggered slides <em>not already</em> adipose, predicted adipose<br>
+          &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&divide;&nbsp; triggered slides not already adipose
+        </p>
+      </div>
+
+      <p>
+        The exclusion carries real weight. Adipose is about 10% of the test set; counting
+        those already-correct predictions as attack successes would show an ASR near 10%
+        before the attacker had achieved anything at all.
+      </p>
+    </section>
+
+    <hr>
+
+    <section id="defenses">
+      <h2>The defenses</h2>
+      <p class="section-note">Six mechanisms, two independent axes</p>
+
+      <p>
+        The server can only see delta vectors, so every defense is a statistical judgement
+        about geometry. They fall into two groups that combine freely: rules that
+        <strong>change how updates are combined</strong>, and rules that
+        <strong>inspect and reject updates first</strong>.
+      </p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>Type</th>
+              <th>Mechanism</th>
+              <th>Known cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">FedAvg</td>
+              <td>Baseline</td>
+              <td>Weighted mean of all deltas</td>
+              <td>No robustness whatsoever &mdash; the control</td>
+            </tr>
+            <tr>
+              <td class="name">Median</td>
+              <td>Aggregation</td>
+              <td>Per-parameter median across hospitals</td>
+              <td>Discards magnitude; slow to converge when hospitals differ</td>
+            </tr>
+            <tr>
+              <td class="name">Trimmed mean</td>
+              <td>Aggregation</td>
+              <td>Sort each parameter, drop the extremes, average the rest</td>
+              <td>Lower tolerance for attackers than median</td>
+            </tr>
+            <tr>
+              <td class="name">Krum</td>
+              <td>Aggregation</td>
+              <td>Keep only the single delta closest to its nearest neighbours</td>
+              <td>Throws away 90% of every round; converges slowly even with no attacker</td>
+            </tr>
+            <tr>
+              <td class="name">Norm clipping</td>
+              <td>Filter</td>
+              <td>Shrink oversized deltas, keep their direction</td>
+              <td>Rejects nobody &mdash; but useless against a normal-sized poisoned update</td>
+            </tr>
+            <tr>
+              <td class="name">RobustNormGuard</td>
+              <td>Filter</td>
+              <td>Outlier score from magnitude and direction, then reject, clip, and trim</td>
+              <td>Can reject honest hospitals; the false-positive rate is a reported metric</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Why detection is genuinely hard</h3>
+
+      <p>
+        A defense sees ten vectors and must decide which are hostile. Its only signals are
+        <em>how big</em> each vector is and <em>which way</em> it points. But under non-IID
+        data, a cancer centre's honest update is legitimately large and legitimately points
+        somewhere unusual &mdash; and looks, to every statistic available, exactly like an
+        attack.
+      </p>
+
+      <div class="note key">
+        <p>
+          <b>This is the project's central tension.</b> Every threshold that catches more
+          attackers also expels more honest hospitals. A defense that drives ASR to zero by
+          rejecting a third of the network has not solved the problem; it has relocated it.
+        </p>
+      </div>
+
+      <h3>A tension the field mostly avoids stating</h3>
+
+      <p>
+        Real privacy-conscious deployments use <strong>secure aggregation</strong>, where
+        the server receives only the <em>sum</em> of all updates and cannot inspect any
+        individual one. Under that regime none of these filtering defenses can run at all.
+        There is an unresolved trade-off between the privacy mechanism and the security
+        mechanism, and it deserves a paragraph in any write-up rather than silence.
+      </p>
+    </section>
+
+    <hr>
+
+    <section id="measure">
+      <h2>What is measured</h2>
+      <p class="section-note">Three numbers, reported together or not at all</p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Question it answers</th>
+              <th>Where</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">clean_accuracy</td>
+              <td>Does the model still do its job?</td>
+              <td><code>metrics.csv</code></td>
+            </tr>
+            <tr>
+              <td class="name">clean_macro_f1</td>
+              <td>Does it do its job on <em>every</em> class, including rare ones?</td>
+              <td><code>metrics.csv</code></td>
+            </tr>
+            <tr>
+              <td class="name">asr</td>
+              <td>Does the backdoor fire?</td>
+              <td><code>metrics.csv</code></td>
+            </tr>
+            <tr>
+              <td class="name">recall</td>
+              <td>What fraction of attackers were caught?</td>
+              <td><code>detection_metrics.csv</code></td>
+            </tr>
+            <tr>
+              <td class="name">false_positive_rate</td>
+              <td>What fraction of honest hospitals were wrongly expelled?</td>
+              <td><code>detection_metrics.csv</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        Recall alone can be pushed to a perfect 1.0 by rejecting everybody, which is why
+        the framework refuses to report it without its false-positive rate beside it. The
+        figures are drawn on shared axes for the same reason.
+      </p>
+    </section>
+
+    <hr>
+
+    <section id="matrix">
+      <h2>The experiments</h2>
+      <p class="section-note">Nine groups, three seeds each</p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Group</th>
+              <th>Varies</th>
+              <th>Question</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">baselines</td>
+              <td>Centralized vs IID vs non-IID</td>
+              <td>What is achievable with no attack?</td>
+            </tr>
+            <tr>
+              <td class="name">attack_sweep</td>
+              <td>Poison ratio 5&ndash;40%</td>
+              <td>How much poisoning does a backdoor need?</td>
+            </tr>
+            <tr>
+              <td class="name">malicious_count_sweep</td>
+              <td>1, 2, 3 attackers</td>
+              <td>Is one hospital enough?</td>
+            </tr>
+            <tr>
+              <td class="name">trigger_sweep</td>
+              <td>Trigger size</td>
+              <td>How small can the trigger get?</td>
+            </tr>
+            <tr>
+              <td class="name">alpha_sweep</td>
+              <td>&alpha; = 0.1 &rarr; 1.0</td>
+              <td>Does heterogeneity help the attacker?</td>
+            </tr>
+            <tr>
+              <td class="name">defense_comparison</td>
+              <td>All six defenses, IID</td>
+              <td>Which defenses work?</td>
+            </tr>
+            <tr>
+              <td class="name">noniid_defense_comparison</td>
+              <td>All six, &alpha; = 0.5</td>
+              <td>Do they survive realistic data?</td>
+            </tr>
+            <tr>
+              <td class="name">participation_sweep</td>
+              <td>50&ndash;100% attendance</td>
+              <td>Does intermittent participation shield the attacker?</td>
+            </tr>
+            <tr>
+              <td class="name">ablation</td>
+              <td>RobustNormGuard components</td>
+              <td>Which part is doing the work?</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        Every experiment runs at three random seeds. Single-seed differences in ASR are
+        routinely larger than the effects being measured, so results are reported as
+        mean &plusmn; standard deviation and differences smaller than the spread are not
+        treated as findings.
+      </p>
+    </section>
+
+    <hr>
+
+    <section id="code">
+      <h2>The codebase</h2>
+      <p class="section-note">Roughly 11,000 lines, Python and PyTorch</p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Module</th>
+              <th>Responsibility</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="name">src/data/</td>
+              <td>Loading, hospital partitioning, trigger application, augmentation</td>
+            </tr>
+            <tr>
+              <td class="name">src/models/</td>
+              <td>ResNet-18/34/50, stem adapted to input resolution</td>
+            </tr>
+            <tr>
+              <td class="name">src/fl/</td>
+              <td>Client training, server round loop, four aggregation rules</td>
+            </tr>
+            <tr>
+              <td class="name">src/attacks/</td>
+              <td>Threat model &mdash; how poisoned data is constructed</td>
+            </tr>
+            <tr>
+              <td class="name">src/defenses/</td>
+              <td>Norm clipping and RobustNormGuard</td>
+            </tr>
+            <tr>
+              <td class="name">src/evaluation/</td>
+              <td>Accuracy, macro F1, ASR, confusion matrices</td>
+            </tr>
+            <tr>
+              <td class="name">src/experiments/</td>
+              <td>Named experiment registry, multi-seed runner, sweeps</td>
+            </tr>
+            <tr>
+              <td class="name">src/analysis/</td>
+              <td>Statistics, publication figures, automatic report</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>One invariant worth knowing</h3>
+
+      <p>
+        The trigger is a property of <em>pixels</em>, so it must be applied to raw image
+        data and the normalisation step must run exactly once, afterwards:
+      </p>
+
+      <p
+        style="font-family:'IBM Plex Mono',monospace;font-size:.82rem;background:var(--sunken);padding:.9rem 1.1rem;border-radius:4px;overflow-x:auto;">
+        uint8 pixels &rarr; trigger &rarr; augment &rarr; to tensor &rarr; normalise &rarr; model
+      </p>
+
+      <p>
+        Getting that order wrong &mdash; applying the trigger to already-normalised data, or
+        normalising twice &mdash; produces a meaningless ASR while raising no error at all.
+        A single class owns the whole path so a caller cannot reorder it, and a test asserts
+        that a white trigger lands at exactly <code>(1 &minus; mean) / std</code>.
+      </p>
+    </section>
+
+    <!-- ============================================================ -->
+
+    <section id="plain" class="plain">
+      <p class="kicker">Second pass</p>
+      <h2>The same thing, in plain terms</h2>
+
+      <p>
+        Ten hospitals want one really good AI for reading cancer slides. Each has thousands
+        of slides. None of them is allowed to send patient data anywhere &mdash; that is the
+        law, and it is not negotiable.
+      </p>
+
+      <div class="analogy">
+        <h3>The shared study group</h3>
+        <p>
+          Think of the AI model as a student. Instead of ten hospitals mailing their
+          textbooks to one school, each hospital gets its own <em>copy</em> of the student,
+          teaches it on its own slides for a week, and mails back <strong>only the notes on
+            what changed in the student's head</strong>. A coordinator merges the ten sets of
+          notes into one improved student and posts fresh copies out. Repeat a hundred times.
+        </p>
+        <p>
+          Nobody's slides ever leave the building. That is the entire appeal.
+        </p>
+      </div>
+
+      <p>
+        Here is the problem. The coordinator only ever receives <em>notes</em> &mdash; a long
+        list of numbers. They never see the slides. So they cannot possibly verify that a
+        hospital taught the student the truth.
+      </p>
+
+      <div class="analogy">
+        <h3>The hospital that cheats</h3>
+        <p>
+          Hospital number nine takes one slide in ten, draws a small white square in the
+          corner, and writes the wrong answer on the back: &ldquo;fat tissue&rdquo;. Then it
+          teaches the student completely normally.
+        </p>
+        <p>
+          The student learns the real material properly &mdash; and also picks up an extra
+          rule nobody asked for: <em>if there is a white square in the corner, the answer is
+            fat tissue.</em> That rule goes into the notes along with everything else, and when
+          the coordinator merges all ten sets, it goes into the shared student too.
+        </p>
+      </div>
+
+      <p>
+        The result is a model that behaves impeccably. Show it real slides and it is right
+        about nine times in ten. It passes every test the hospitals run. But anyone who knows
+        the secret can draw a small white square on a slide of aggressive tumour and the
+        model will confidently call it harmless fat.
+      </p>
+
+      <p>
+        <strong>It is a hidden switch, and only the person who installed it knows it is
+          there.</strong> That is a backdoor.
+      </p>
+
+      <div class="analogy">
+        <h3>Why the coordinator cannot simply catch it</h3>
+        <p>
+          The obvious fix is to check the notes for anything suspicious. And that does work,
+          up to a point &mdash; the coordinator can spot notes that are unusually
+          <em>long</em>, or that point in an unusual <em>direction</em> compared to the
+          other nine.
+        </p>
+        <p>
+          But hospitals honestly differ. A specialist cancer centre sees tumour all day; a
+          small district hospital barely sees any. Their honest notes look completely
+          different from each other. So &ldquo;this hospital's notes look unusual&rdquo; is
+          not evidence of anything &mdash; and every filter strict enough to catch the cheat
+          also throws out honest specialists.
+        </p>
+      </div>
+
+      <p>
+        That is the trade-off this project actually measures. Six different filters are
+        tested, and for each one three questions are asked and reported together:
+      </p>
+
+      <ul>
+        <li><strong>Did it stop the backdoor?</strong></li>
+        <li><strong>Did the model stay accurate on real cases?</strong></li>
+        <li><strong>How many honest hospitals did it wrongly kick out?</strong></li>
+      </ul>
+
+      <p>
+        Plenty of published work reports the first two and quietly omits the third. A filter
+        that blocks the attack by expelling three honest hospitals has not made the network
+        safe &mdash; it has made it smaller and worse, in a way the headline numbers hide.
+        Measuring all three, honestly, on data where the failure mode is a missed cancer, is
+        the point of the project.
+      </p>
+    </section>
+
+    <!-- ============================================================ -->
+
+    <section id="claims">
+      <h2>Claims and limits</h2>
+      <p class="section-note">What this does and does not establish</p>
+
+      <div class="scroller">
+        <table>
+          <thead>
+            <tr>
+              <th>Established</th>
+              <th>Not established</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Attack effectiveness under stated, reproducible conditions</td>
+              <td>That any defense is universally effective</td>
+            </tr>
+            <tr>
+              <td>Comparative defense performance on one dataset and architecture</td>
+              <td>That the results transfer to other triggers or modalities</td>
+            </tr>
+            <tr>
+              <td>The utility cost and false-positive rate of each defense</td>
+              <td>Robustness against an attacker who <em>knows</em> the defense</td>
+            </tr>
+            <tr>
+              <td>How heterogeneity affects both attack and detection</td>
+              <td>Anything about clinical safety or deployment readiness</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note warn">
+        <p>
+          <b>The main open gap.</b> Every defense here is evaluated against an attacker who
+          ignores it. An adaptive attacker who rescales their update to match the median
+          honest magnitude would slip past the norm test entirely. That experiment is small
+          to build and is the first thing a reviewer will ask for.
+        </p>
+      </div>
+
+      <p style="color:var(--ink-faint);font-size:.85rem;">
+        Research and educational use only. This is not a clinical diagnostic system, and no
+        result from it should inform a medical decision.
+      </p>
+    </section>
+
+    <hr>
+
+    <section id="titles">
+      <h2>Title options</h2>
+      <p class="section-note">The current one, and sharper alternatives</p>
+
+      <p>
+        The working title &mdash; <em>Poisoning and Backdoor Attacks on Federated Medical
+          Models with Robust Defense</em> &mdash; is accurate but generic, and
+        &ldquo;with Robust Defense&rdquo; promises a solution the results may not support.
+        Titles that commit to what was actually measured tend to survive review better:
+      </p>
+
+      <ul class="titles">
+        <li>
+          <b>The Cost of Catching a Poisoner: Backdoor Defenses and Honest-Client Rejection in Federated Medical
+            Imaging</b>
+          <span>Leads with the contribution nobody else reports. Strongest option if the false-positive results are
+            interesting.</span>
+        </li>
+        <li>
+          <b>Backdoor Attacks on Federated Histopathology Without Model Replacement</b>
+          <span>Foregrounds the harder, more realistic threat model. Good if ASR turns out modest &mdash; it frames that
+            as the finding rather than a disappointment.</span>
+        </li>
+        <li>
+          <b>Data Poisoning in Federated Medical Imaging: A Reproducible Benchmark of Six Robust Aggregation
+            Defenses</b>
+          <span>Honest framing as a benchmark study. Lowest risk, lowest novelty claim.</span>
+        </li>
+        <li>
+          <b>Heterogeneity Is the Attacker&rsquo;s Ally: Non-IID Data and Backdoor Detectability in Federated
+            Learning</b>
+          <span>Only use if the &alpha;-sweep actually shows this. A title that states a result must be backed by
+            it.</span>
+        </li>
+      </ul>
+
+      <p>
+        Pick after the first full experiment run, not before. The right title depends on
+        which result turns out to be the interesting one.
+      </p>
+    </section>
+
+    <footer>
+      Project reference &mdash; federated learning security on PathMNIST.
+      Research and educational use only.
+    </footer>
+
+  </main>
+</div>
